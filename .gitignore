@@ -1,0 +1,49 @@
+﻿# فایل‌های حساس (هرگز در GitHub آپلود نشوند)
+.streamlit/secrets.toml
+*.env
+.env
+
+# فایل‌های خروجی و موقت
+Output/
+Logs/
+storage/
+*.docx
+
+# فایل‌های پایتون
+__pycache__/
+*.py[cod]
+*.class
+*.so
+.Python
+*.egg
+*.egg-info/
+dist/
+build/
+develop-eggs/
+.eggs/
+
+# محیط مجازی
+venv/
+ENV/
+env/
+.venv/
+
+# IDE و ویرایشگرها
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# سیستم عامل
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Streamlit
+.streamlit/credentials.toml
+
+# فایل‌های بک‌آپ
+*.bak
+*.backup
+*.old
