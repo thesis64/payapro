@@ -1,5 +1,5 @@
 # ================================
-# document.py
+# document.py (نسخه Hugging Face)
 # ================================
 
 from docx import Document
@@ -7,6 +7,7 @@ from docx.shared import Pt
 from pathlib import Path
 import os
 from datetime import datetime
+import tempfile
 
 from config import OUTPUT_FOLDER
 from logger import info, error
@@ -24,8 +25,13 @@ class DocumentManager:
 
         self.file_name = self._safe_filename(topic)
 
-        self.output_dir = OUTPUT_FOLDER
-        self.output_dir.mkdir(exist_ok=True)
+        # ✅ استفاده از پوشه موقت برای Hugging Face
+        if os.path.exists('/tmp'):
+            self.output_dir = Path('/tmp') / "payapro_output"
+        else:
+            self.output_dir = OUTPUT_FOLDER
+        
+        self.output_dir.mkdir(exist_ok=True, parents=True)
 
         self.docx_path = self.output_dir / f"{self.file_name}.docx"
         self.txt_path = self.output_dir / f"{self.file_name}.txt"
