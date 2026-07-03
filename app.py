@@ -1,20 +1,20 @@
 # ==========================================
-# app.py - Persian AI Writer PRO (3-SECTION LIMIT)
+# app.py - Persian AI Writer PRO (GROUP-BASED ARCHITECTURE)
 # ==========================================
 
 import streamlit as st
 import time
 import os
+import re
 from datetime import datetime, date
 
-# وارد کردن ماژول‌های پروژه
 from generator import AIGenerator
 from document import DocumentManager
 from prompts import (
     OUTLINES, build_prompt, is_long_section, generate_long_section_in_parts,
     get_structure_mode, set_structure_mode, get_custom_structure,
     get_custom_structure_with_numbers, set_custom_structure,
-    parse_custom_structure_with_numbers, has_custom_numbering,
+    parse_custom_structure_with_numbers,
     set_reference_mode, get_reference_mode,
     set_user_references, get_user_references, has_user_references,
     get_user_references_count, parse_user_references,
@@ -35,11 +35,11 @@ st.set_page_config(
 )
 
 # ==========================================
-# ️ تنظیمات محدودیت API (تغییر یافته)
+# تنظیمات محدودیت (معماری جدید)
 # ==========================================
 
-SECTIONS_PER_SESSION = 3  # ✅ حداکثر ۳ بخش در هر بار نگارش
-DAILY_LIMIT_DEFAULT = 3   # برای سازگاری با کد قبلی
+GROUP_SIZE = 3  # هر گروه شامل ۳ بخش
+MAX_GROUPS_PER_SESSION = 2  # حداکثر ۲ گروه در هر نوبت (۶ بخش)
 
 # ==========================================
 # CSS سفارشی
@@ -69,7 +69,6 @@ st.markdown("""
     .status-done { color: #27ae60; font-weight: bold; }
     .status-progress { color: #f39c12; font-weight: bold; }
     .status-pending { color: #95a5a6; }
-    .status-error { color: #e74c3c; font-weight: bold; }
     .output-box {
         background: white; padding: 2rem;
         border-radius: 10px; border: 1px solid #e0e0e0;
@@ -81,12 +80,6 @@ st.markdown("""
     .progress-text {
         font-size: 1.3rem; font-weight: bold;
         text-align: center; color: #27ae60; margin: 1rem 0;
-    }
-    .pause-notice {
-        background: #fff3cd; border: 2px solid #ffc107;
-        padding: 1.5rem; border-radius: 10px;
-        text-align: center; margin: 1rem 0;
-        color: #856404; font-weight: bold;
     }
     .limit-warning {
         background: #fff3cd; border: 2px solid #ffc107;
@@ -104,15 +97,134 @@ st.markdown("""
         text-align: center; margin: 1rem 0;
         color: #155724;
     }
+    .group-box {
+        background: #e3f2fd; border: 2px solid #2196f3;
+        padding: 1rem; border-radius: 10px;
+        margin: 1rem 0;
+    }
 </style>
 """, unsafe_allow_html=True)
+
+# ==========================================
+# توابع معماری جدید (GROUP-BASED)
+# ==========================================
+
+def group_sections(sections, completed_indices):
+    """
+    گروه‌بندی هوشمند بخش‌ها
+    بخش‌های تکمیل‌شده را حذف می‌کند و بقیه را گروه‌بندی می‌کند
+    """
+    remaining = [s for i, s in enumerate(sections) if i not in completed_indices]
+    
+    if not remaining:
+        return []
+    
+    groups = []
+    temp = []
+    
+    for s in remaining:
+        temp.append(s)
+        if len(temp) == GROUP_SIZE:
+            groups.append(temp)
+            temp = []
+    
+    if temp:
+        groups.append(temp)
+    
+    return groups
+
+
+def build_group_prompt(sections, topic, doc_type, previous_context=""):
+    """
+    ساخت پرامپت گروهی برای چند بخش
+    """
+    sections_text = "\n".join([f"- {i+1}. {s}" for i, s in enumerate(sections)])
+    
+    # بررسی منابع کاربر
+    refs_text = ""
+    if has_user_references() and get_reference_mode() == "custom":
+        refs = get_user_references()
+        if refs.get("raw_text"):
+            refs_text = f"""
+
+منابع موجود (در صورت نیاز استفاده کن):
+{refs['raw_text'][:2000]}
+"""
+    
+    prompt = f"""You are a professional Persian academic writer. Write in formal academic Persian (Farsi).
+
+موضوع پژوهش: {topic}
+نوع سند: {doc_type}
+
+لطفاً بخش‌های زیر را به ترتیب و با کیفیت آکادمیک بالا بنویس:
+
+{sections_text}
+
+قوانین مهم:
+1. هر بخش باید با تیتر مشخص شروع شود (دقیقاً همان عنوان بخش)
+2. متن کاملاً آکادمیک و رسمی باشد
+3. بین بخش‌ها تکرار وجود نداشته باشد
+4. هر بخش حداقل ۳۰۰ کلمه باشد
+5. از جداکننده "### SECTION_BREAK ###" بین بخش‌ها استفاده کن
+6. فقط متن اصلی را بنویس، بدون مقدمه یا توضیح اضافه
+{refs_text}
+
+خروجی باید به این شکل باشد:
+
+عنوان بخش اول
+متن بخش اول...
+
+### SECTION_BREAK ###
+
+عنوان بخش دوم
+متن بخش دوم...
+
+### SECTION_BREAK ###
+
+عنوان بخش سوم
+متن بخش سوم...
+"""
+    
+    if previous_context:
+        prompt += f"""
+
+متن بخش‌های قبلی (برای حفظ انسجام):
+{previous_context[-1500:]}
+"""
+    
+    return prompt
+
+
+def parse_group_response(response, sections):
+    """
+    تجزیه پاسخ گروهی به بخش‌های جداگانه
+    """
+    if not response:
+        return {}
+    
+    # جدا کردن بر اساس SECTION_BREAK
+    parts = re.split(r'###\s*SECTION_BREAK\s*###', response)
+    
+    result = {}
+    
+    for i, section_title in enumerate(sections):
+        if i < len(parts):
+            content = parts[i].strip()
+            # حذف تیتر از ابتدای محتوا (اگر وجود دارد)
+            lines = content.split('\n')
+            if lines and section_title in lines[0]:
+                content = '\n'.join(lines[1:]).strip()
+            result[section_title] = content
+        else:
+            result[section_title] = ""
+    
+    return result
 
 # ==========================================
 # توابع کمکی
 # ==========================================
 
 def read_file_content(uploaded_file):
-    """خواندن محتوای فایل آپلود شده"""
     try:
         if uploaded_file.name.lower().endswith('.docx'):
             from docx import Document
@@ -125,71 +237,57 @@ def read_file_content(uploaded_file):
         raise Exception(f"خطا در خواندن فایل: {e}")
 
 
-def check_section_limit():
-    """
-    ✅ بررسی محدودیت بخش‌ها (نه درخواست‌ها)
-    بازگرداندن وضعیت محدودیت بخش
-    """
+def check_session_limit():
     today = date.today()
-    
-    # اگر تاریخ روز تغییر کرده، شمارنده را ریست کن
     if st.session_state.get('last_usage_date') != today:
-        st.session_state.sections_generated_today = 0
+        st.session_state.groups_completed_today = 0
         st.session_state.last_usage_date = today
     
-    current_count = st.session_state.get('sections_generated_today', 0)
-    remaining = SECTIONS_PER_SESSION - current_count
+    current = st.session_state.get('groups_completed_today', 0)
+    remaining = MAX_GROUPS_PER_SESSION - current
     
     return {
-        'exceeded': current_count >= SECTIONS_PER_SESSION,
-        'count': current_count,
+        'exceeded': current >= MAX_GROUPS_PER_SESSION,
+        'count': current,
         'remaining': max(0, remaining),
-        'limit': SECTIONS_PER_SESSION
+        'limit': MAX_GROUPS_PER_SESSION
     }
 
 
-def increment_section_count():
-    """
-    ✅ افزایش شمارنده بخش‌های تولید شده
-    (بعد از تولید هر بخش فراخوانی می‌شود)
-    """
+def increment_group_count():
     today = date.today()
-    
     if st.session_state.get('last_usage_date') != today:
-        st.session_state.sections_generated_today = 0
+        st.session_state.groups_completed_today = 0
         st.session_state.last_usage_date = today
-    
-    st.session_state.sections_generated_today = st.session_state.get('sections_generated_today', 0) + 1
+    st.session_state.groups_completed_today = st.session_state.get('groups_completed_today', 0) + 1
 
 
 def get_api_key():
-    """دریافت API key مناسب"""
     if st.session_state.get('user_api_key'):
         return st.session_state.user_api_key, 'personal'
-    
     try:
         default_key = st.secrets.get("GROQ_API_KEY")
         if default_key:
             return default_key, 'default'
     except:
         pass
-    
     return None, 'none'
 
 # ==========================================
 # Session State
 # ==========================================
 
-# Generator
 if 'generator' not in st.session_state:
     st.session_state.generator = AIGenerator()
 
-# Sections
 if 'sections' not in st.session_state:
     st.session_state.sections = []
 
-if 'current_index' not in st.session_state:
-    st.session_state.current_index = 0
+if 'completed_indices' not in st.session_state:
+    st.session_state.completed_indices = set()
+
+if 'section_contents' not in st.session_state:
+    st.session_state.section_contents = {}
 
 if 'previous_text' not in st.session_state:
     st.session_state.previous_text = ""
@@ -203,7 +301,6 @@ if 'output_content' not in st.session_state:
 if 'document' not in st.session_state:
     st.session_state.document = None
 
-# Info
 if 'topic' not in st.session_state:
     st.session_state.topic = ""
 
@@ -213,9 +310,8 @@ if 'doc_type' not in st.session_state:
 if 'model_name' not in st.session_state:
     st.session_state.model_name = None
 
-# API
-if 'sections_generated_today' not in st.session_state:
-    st.session_state.sections_generated_today = 0
+if 'groups_completed_today' not in st.session_state:
+    st.session_state.groups_completed_today = 0
 
 if 'last_usage_date' not in st.session_state:
     st.session_state.last_usage_date = date.today()
@@ -226,7 +322,6 @@ if 'user_api_key' not in st.session_state:
 if 'api_mode' not in st.session_state:
     st.session_state.api_mode = "استفاده از API پیش‌فرض (رایگان)"
 
-# Dialogs state
 if 'show_structure_dialog' not in st.session_state:
     st.session_state.show_structure_dialog = False
 
@@ -239,31 +334,18 @@ if 'show_ref_sections_dialog' not in st.session_state:
 if 'show_pause_dialog' not in st.session_state:
     st.session_state.show_pause_dialog = False
 
-# Structure
 if 'custom_structure_text' not in st.session_state:
     st.session_state.custom_structure_text = ""
 
-# References
 if 'references_text' not in st.session_state:
     st.session_state.references_text = ""
-
-# Pause
-if 'pause_active' not in st.session_state:
-    st.session_state.pause_active = False
-
-if 'pause_end_time' not in st.session_state:
-    st.session_state.pause_end_time = None
-
-# ✅ جدید: شمارنده بخش‌های تولید شده در این session
-if 'sections_in_current_session' not in st.session_state:
-    st.session_state.sections_in_current_session = 0
 
 # ==========================================
 # هدر اصلی
 # ==========================================
 
 st.markdown('<div class="main-header">📝 پایاپرو</div>', unsafe_allow_html=True)
-st.markdown('<div class="sub-header">سامانه هوشمند تولید خودکار متون آکادمیک</div>', unsafe_allow_html=True)
+st.markdown('<div class="sub-header">سامانه هوشمند تولید خودکار متون آکادمیک (نسخه بهینه)</div>', unsafe_allow_html=True)
 st.divider()
 
 # ==========================================
@@ -273,9 +355,6 @@ st.divider()
 with st.sidebar:
     st.header("⚙️ تنظیمات")
     
-    # ==========================================
-    # 🔑 تنظیمات API
-    # ==========================================
     st.subheader("🔑 تنظیمات API")
     
     api_mode = st.radio(
@@ -300,7 +379,7 @@ with st.sidebar:
             else:
                 st.session_state.user_api_key = user_api_key
                 st.success("✅ API Key وارد شد")
-                st.info(" **محدودیت: نامحدود**")
+                st.info("💡 **محدودیت: نامحدود**")
         else:
             st.session_state.user_api_key = None
             st.warning("⚠️ لطفاً API Key خود را وارد کنید")
@@ -310,34 +389,24 @@ with st.sidebar:
             **مراحل دریافت API Key رایگان از Groq:**
             
             1️⃣ به سایت [console.groq.com](https://console.groq.com) بروید
-            
-            2️ با ایمیل ثبت‌نام کنید (رایگان)
-            
+            2️⃣ با ایمیل ثبت‌نام کنید (رایگان)
             3️⃣ روی **API Keys** کلیک کنید
-            
             4️⃣ روی **Create API Key** کلیک کنید
+            5️ کلید را کپی کنید و در کادر بالا وارد کنید
             
-            5️⃣ کلید را کپی کنید و در کادر بالا وارد کنید
-            
-            ---
-            
-            ️ **زمان:** ۲ دقیقه | 💰 **هزینه:** رایگان
+            ⏱️ **زمان:** ۲ دقیقه | 💰 **هزینه:** رایگان
             """)
     else:
-        # ✅ نمایش محدودیت بخش (نه درخواست)
-        limit_info = check_section_limit()
+        limit_info = check_session_limit()
         if limit_info['exceeded']:
-            st.error(f"⛔ محدودیت {SECTIONS_PER_SESSION} بخش در این نوبت تمام شد")
-            st.info("💡 برای ادامه، دوباره روی «شروع نگارش» کلیک کنید")
+            st.error(f"⛔ محدودیت {MAX_GROUPS_PER_SESSION} گروه در این نوبت تمام شد")
+            st.info(f"💡 هر گروه = {GROUP_SIZE} بخش. برای ادامه، دوباره کلیک کنید")
         else:
-            st.warning(f"⚠️ {limit_info['remaining']} بخش باقی‌مانده از {limit_info['limit']} بخش")
-        st.info(f"📊 تولید شده در این نوبت: {limit_info['count']} از {limit_info['limit']}")
+            st.warning(f"️ {limit_info['remaining']} گروه باقی‌مانده (هر گروه {GROUP_SIZE} بخش)")
+        st.info(f" گروه‌های تکمیل شده: {limit_info['count']} از {limit_info['limit']}")
     
     st.divider()
     
-    # ==========================================
-    # 🤖 مدل هوش مصنوعی
-    # ==========================================
     st.subheader("🤖 مدل هوش مصنوعی")
     from config import MODELS
     
@@ -353,9 +422,6 @@ with st.sidebar:
     
     st.divider()
     
-    # ==========================================
-    # 📋 اطلاعات سند
-    # ==========================================
     st.subheader("📋 اطلاعات سند")
     
     topic = st.text_input(
@@ -374,9 +440,6 @@ with st.sidebar:
     
     st.divider()
     
-    # ==========================================
-    # 🏗️ حالت ساختار
-    # ==========================================
     st.subheader("🏗️ حالت ساختار")
     
     structure_mode = st.radio(
@@ -396,9 +459,6 @@ with st.sidebar:
     
     st.divider()
     
-    # ==========================================
-    # 📚 حالت منابع
-    # ==========================================
     st.subheader("📚 حالت منابع")
     
     ref_mode = st.radio(
@@ -427,50 +487,45 @@ with st.sidebar:
     
     st.divider()
     
-    # ==========================================
-    # ⏸ تنظیمات توقف
-    # ==========================================
     st.subheader("⏸ تنظیمات توقف")
     
-    if st.button(" تنظیمات توقف", use_container_width=True):
+    if st.button("⏸ تنظیمات توقف", use_container_width=True):
         st.session_state.show_pause_dialog = True
         st.rerun()
     
     pause_settings = get_pause_settings()
     if pause_settings['enabled']:
-        st.info(f"✅ توقف فعال: هر {pause_settings['every_n']} بخش، {pause_settings['duration_minutes']} دقیقه")
+        st.info(f"✅ توقف فعال: هر {pause_settings['every_n']} بخش")
     else:
         st.info("ℹ️ توقف غیرفعال")
     
     st.divider()
     
-    # ==========================================
-    # 📊 وضعیت
-    # ==========================================
     st.subheader("📊 وضعیت")
     
     if st.session_state.sections:
-        st.info(f" تعداد بخش‌ها: {len(st.session_state.sections)}")
-        st.info(f"✅ تکمیل شده: {st.session_state.current_index}")
+        total = len(st.session_state.sections)
+        completed = len(st.session_state.completed_indices)
+        st.info(f"📝 تعداد بخش‌ها: {total}")
+        st.info(f"✅ تکمیل شده: {completed}")
+        st.info(f"⏳ باقی‌مانده: {total - completed}")
     else:
         st.warning("هنوز بخشی تعریف نشده")
     
     st.divider()
     
-    # دکمه ریست
     if st.button("🔄 ریست کردن", use_container_width=True):
         st.session_state.sections = []
-        st.session_state.current_index = 0
+        st.session_state.completed_indices = set()
+        st.session_state.section_contents = {}
         st.session_state.previous_text = ""
         st.session_state.output_content = []
         st.session_state.document = None
         st.session_state.is_running = False
-        st.session_state.pause_active = False
-        st.session_state.sections_in_current_session = 0
         st.rerun()
 
 # ==========================================
-# Dialog: ویرایش ساختار
+# Dialog‌ها (ساختار، منابع، توقف)
 # ==========================================
 
 if st.session_state.show_structure_dialog:
@@ -488,15 +543,7 @@ if st.session_state.show_structure_dialog:
                         lines.append(item["title"])
                 st.session_state.custom_structure_text = "\n".join(lines)
             else:
-                st.session_state.custom_structure_text = (
-                    "1- مقدمه\n"
-                    "2- فصل اول: کلیات تحقیق\n"
-                    "3- فصل دوم: مبانی نظری\n"
-                    "4- فصل سوم: روش تحقیق\n"
-                    "5- فصل چهارم: یافته‌ها\n"
-                    "6- فصل پنجم: نتیجه‌گیری\n"
-                    "7- منابع"
-                )
+                st.session_state.custom_structure_text = "1- مقدمه\n2- بیان مسئله\n3- اهمیت و ضرورت"
         
         structure_text = st.text_area(
             "ساختار:",
@@ -507,60 +554,29 @@ if st.session_state.show_structure_dialog:
         st.session_state.custom_structure_text = structure_text
         
         structure = parse_custom_structure_with_numbers(structure_text)
-        numbered_count = sum(1 for item in structure if item.get("number"))
-        st.info(f"📊 {len(structure)} بخش | {numbered_count} بخش شماره‌دار")
+        st.info(f"📊 {len(structure)} بخش شناسایی شد")
         
-        uploaded_file = st.file_uploader(
-            "📂 بارگذاری از فایل",
-            type=['txt', 'docx'],
-            key="structure_file"
-        )
-        
-        if uploaded_file:
-            try:
-                content = read_file_content(uploaded_file)
-                st.session_state.custom_structure_text = content
-                st.success(f"✓ فایل بارگذاری شد: {uploaded_file.name}")
-                st.rerun()
-            except Exception as e:
-                st.error(f"❌ خطا: {e}")
-        
-        col1, col2, col3 = st.columns(3)
-        
+        col1, col2 = st.columns(2)
         with col1:
-            if st.button("👁 پیش‌نمایش"):
-                if structure:
-                    preview_text = "\n".join([
-                        f"{item.get('number', '')}- {item['title']}" if item.get('number') else f"  {item['title']}"
-                        for item in structure
-                    ])
-                    st.info(f"**پیش‌نمایش ({len(structure)} بخش):**\n\n{preview_text}")
-                else:
-                    st.warning("هیچ بخشی شناسایی نشد")
-        
-        with col2:
             if st.button("✓ تأیید و اعمال", type="primary"):
                 if structure:
                     set_custom_structure(structure)
                     st.session_state.sections = get_custom_structure()
+                    st.session_state.completed_indices = set()
+                    st.session_state.section_contents = {}
                     st.success(f"✓ {len(structure)} بخش اعمال شد")
                     st.session_state.show_structure_dialog = False
                     st.rerun()
                 else:
                     st.error("لطفاً حداقل یک بخش وارد کنید")
-        
-        with col3:
+        with col2:
             if st.button("✗ لغو"):
                 st.session_state.show_structure_dialog = False
                 st.rerun()
 
-# ==========================================
-# Dialog: بارگذاری منابع
-# ==========================================
-
 if st.session_state.show_references_dialog:
     with st.sidebar.expander("📚 بارگذاری منابع", expanded=True):
-        st.markdown("**منابع خود را وارد کنید (فارسی و انگلیسی)**")
+        st.markdown("**منابع خود را وارد کنید**")
         
         refs_text = st.text_area(
             "منابع:",
@@ -571,56 +587,29 @@ if st.session_state.show_references_dialog:
         st.session_state.references_text = refs_text
         
         parsed = parse_user_references(refs_text)
-        pc = len(parsed["persian"])
-        ec = len(parsed["english"])
-        st.info(f"📊 {pc} فارسی | {ec} انگلیسی")
-        
-        uploaded_file = st.file_uploader(
-            "📂 بارگذاری از فایل",
-            type=['txt', 'docx'],
-            key="refs_file"
-        )
-        
-        if uploaded_file:
-            try:
-                content = read_file_content(uploaded_file)
-                st.session_state.references_text = content
-                st.success(f"✓ فایل بارگذاری شد: {uploaded_file.name}")
-                st.rerun()
-            except Exception as e:
-                st.error(f"❌ خطا: {e}")
+        st.info(f"📊 {len(parsed['persian'])} فارسی | {len(parsed['english'])} انگلیسی")
         
         col1, col2 = st.columns(2)
-        
         with col1:
-            if st.button("✓ تأیید و بارگذاری", type="primary"):
+            if st.button("✓ بارگذاری", type="primary"):
                 if refs_text.strip():
                     set_user_references(refs_text)
-                    count = get_user_references_count()
-                    st.success(f"✓ {count} منبع بارگذاری شد")
+                    st.success(f"✓ {get_user_references_count()} منبع بارگذاری شد")
                     st.session_state.show_references_dialog = False
                     st.rerun()
                 else:
                     st.error("لطفاً حداقل یک منبع وارد کنید")
-        
         with col2:
             if st.button("✗ لغو"):
                 st.session_state.show_references_dialog = False
                 st.rerun()
-
-# ==========================================
-# Dialog: انتخاب بخش‌های رفرنس‌دار
-# ==========================================
 
 if st.session_state.show_ref_sections_dialog:
     with st.sidebar.expander("🎯 انتخاب بخش‌های رفرنس‌دار", expanded=True):
         if not has_user_references():
             st.warning("⚠️ ابتدا منابع را بارگذاری کنید")
         else:
-            st.info(f"📚 {get_user_references_count()} منبع بارگذاری شده")
-            
             current_mode = get_sections_for_user_references()
-            
             mode_option = st.radio(
                 "حالت کلی:",
                 ["همه بخش‌های دارای رفرنس", "هیچ‌کدام", "انتخاب دستی"],
@@ -629,79 +618,43 @@ if st.session_state.show_ref_sections_dialog:
             
             if mode_option == "انتخاب دستی":
                 all_sections = st.session_state.sections or OUTLINES.get(st.session_state.doc_type, [])
-                
-                selected_sections = []
+                selected = []
                 for section in all_sections:
-                    default_checked = (
-                        (isinstance(current_mode, list) and section in current_mode) or
-                        (section in SECTIONS_WITH_REFERENCES)
-                    )
-                    if st.checkbox(section, value=default_checked, key=f"ref_{section}"):
-                        selected_sections.append(section)
+                    default = (isinstance(current_mode, list) and section in current_mode) or (section in SECTIONS_WITH_REFERENCES)
+                    if st.checkbox(section, value=default, key=f"ref_{section}"):
+                        selected.append(section)
                 
-                if st.button("✓ اعمال انتخاب", type="primary"):
-                    if selected_sections:
-                        set_sections_for_user_references(selected_sections)
-                        st.success(f"✓ {len(selected_sections)} بخش انتخاب شد")
+                if st.button("✓ اعمال", type="primary"):
+                    if selected:
+                        set_sections_for_user_references(selected)
+                        st.success(f"✓ {len(selected)} بخش انتخاب شد")
                         st.session_state.show_ref_sections_dialog = False
                         st.rerun()
                     else:
                         st.error("حداقل یک بخش انتخاب کنید")
             else:
                 if st.button("✓ اعمال", type="primary"):
-                    if mode_option == "همه بخش‌های دارای رفرنس":
-                        set_sections_for_user_references("all")
-                    else:
-                        set_sections_for_user_references("none")
+                    set_sections_for_user_references("all" if mode_option == "همه بخش‌های دارای رفرنس" else "none")
                     st.success("✓ اعمال شد")
                     st.session_state.show_ref_sections_dialog = False
                     st.rerun()
-            
-            if st.button("✗ لغو"):
-                st.session_state.show_ref_sections_dialog = False
-                st.rerun()
-
-# ==========================================
-# Dialog: تنظیمات توقف
-# ==========================================
 
 if st.session_state.show_pause_dialog:
     with st.sidebar.expander("⏸ تنظیمات توقف", expanded=True):
-        st.markdown("**تنظیمات توقف برای جلوگیری از محدودیت Billing**")
-        
         settings = get_pause_settings()
-        
-        enabled = st.checkbox(
-            "✓ فعال‌سازی توقف خودکار",
-            value=settings['enabled']
-        )
-        
-        every_n = st.number_input(
-            "توقف بعد از هر (بخش)",
-            min_value=1, max_value=20,
-            value=settings['every_n'],
-            step=1
-        )
-        
-        duration = st.number_input(
-            "مدت توقف (دقیقه)",
-            min_value=1, max_value=30,
-            value=settings['duration_minutes'],
-            step=1
-        )
+        enabled = st.checkbox("✓ فعال‌سازی توقف خودکار", value=settings['enabled'])
+        every_n = st.number_input("توقف بعد از هر (بخش)", min_value=1, max_value=20, value=settings['every_n'], step=1)
+        duration = st.number_input("مدت توقف (دقیقه)", min_value=1, max_value=30, value=settings['duration_minutes'], step=1)
         
         col1, col2 = st.columns(2)
-        
         with col1:
             if st.button("✓ ذخیره", type="primary"):
                 set_pause_settings(enabled, every_n, duration)
-                status = "فعال" if enabled else "غیرفعال"
-                st.success(f"✓ ذخیره شد ({status})")
+                st.success("✓ ذخیره شد")
                 st.session_state.show_pause_dialog = False
                 st.rerun()
-        
         with col2:
-            if st.button(" لغو"):
+            if st.button("✗ لغو"):
                 st.session_state.show_pause_dialog = False
                 st.rerun()
 
@@ -714,7 +667,7 @@ if not st.session_state.sections and st.session_state.doc_type:
         st.session_state.sections = OUTLINES.get(st.session_state.doc_type, [])
 
 # ==========================================
-# محتوای اصلی
+# محتوای اصلی (دو ستون)
 # ==========================================
 
 col1, col2 = st.columns([1, 2])
@@ -728,28 +681,17 @@ with col1:
     
     if st.session_state.sections:
         for i, section in enumerate(st.session_state.sections):
-            if i < st.session_state.current_index:
+            if i in st.session_state.completed_indices:
                 status_icon, status_class, status_text = "✅", "status-done", "تکمیل شده"
-            elif i == st.session_state.current_index and st.session_state.is_running:
+            elif st.session_state.is_running:
                 status_icon, status_class, status_text = "⏳", "status-progress", "در حال نگارش..."
-            elif st.session_state.is_running and i > st.session_state.current_index:
-                status_icon, status_class, status_text = "⏸️", "status-pending", "در انتظار"
             else:
                 status_icon, status_class, status_text = "⏸️", "status-pending", "در انتظار"
-            
-            section_number = None
-            if get_structure_mode() == "custom":
-                for item in get_custom_structure_with_numbers():
-                    if item["title"] == section:
-                        section_number = item.get("number")
-                        break
-            
-            display_text = f"{section_number}- {section}" if section_number else f"{i+1}. {section}"
             
             st.markdown(
                 f'<div class="section-box">'
                 f'<span class="{status_class}">{status_icon} {status_text}</span><br>'
-                f'<strong>{display_text}</strong>'
+                f'<strong>{i+1}.</strong> {section}'
                 f'</div>',
                 unsafe_allow_html=True
             )
@@ -763,27 +705,19 @@ with col1:
 with col2:
     st.markdown('<div class="section-title">📝 متن تولیدی</div>', unsafe_allow_html=True)
     
-    # ✅ بررسی محدودیت بخش (نه درخواست)
-    limit_info = check_section_limit()
+    limit_info = check_session_limit()
     api_key, api_type = get_api_key()
     
     can_start = True
     limit_message = ""
-    limit_type = "error"  # error یا warning
     
     if api_type == 'default' and limit_info['exceeded']:
         can_start = False
-        limit_message = f"⛔ محدودیت {SECTIONS_PER_SESSION} بخش در این نوبت تمام شد"
-        limit_type = "error"
+        limit_message = f" محدودیت {MAX_GROUPS_PER_SESSION} گروه در این نوبت تمام شد"
     elif api_type == 'none':
         can_start = False
         limit_message = "❌ API Key در دسترس نیست"
-        limit_type = "error"
-    elif api_type == 'default' and not limit_info['exceeded']:
-        limit_message = f"️ {limit_info['remaining']} بخش باقی‌مانده از {SECTIONS_PER_SESSION} بخش در این نوبت"
-        limit_type = "warning"
     
-    # دکمه‌های کنترل
     btn_col1, btn_col2, btn_col3 = st.columns(3)
     
     with btn_col1:
@@ -802,73 +736,51 @@ with col2:
         )
     
     with btn_col3:
-        generation_complete = (
+        all_done = (
             st.session_state.document is not None
-            and not st.session_state.is_running
-            and st.session_state.current_index > 0
-            and st.session_state.current_index >= len(st.session_state.sections)
+            and len(st.session_state.completed_indices) == len(st.session_state.sections)
         )
         st.button(
-            "⬇ دانلود Word",
+            " دانلود Word",
             use_container_width=True,
-            disabled=not generation_complete
+            disabled=not all_done
         )
     
-    # ✅ نمایش پیام محدودیت
     if limit_message:
-        if limit_type == "error":
-            st.markdown(
-                f'<div class="limit-error">'
-                f'<h3 style="color:#721c24;">{limit_message}</h3>'
-                f'<p>لطفاً از API Key شخصی استفاده کنید یا دوباره تلاش کنید.</p>'
-                f'</div>',
-                unsafe_allow_html=True
-            )
-        else:
-            st.markdown(
-                f'<div class="limit-warning">'
-                f'<strong>{limit_message}</strong><br>'
-                f'<small>پس از تولید {SECTIONS_PER_SESSION} بخش، نگارش متوقف می‌شود. برای ادامه، دوباره کلیک کنید.</small>'
-                f'</div>',
-                unsafe_allow_html=True
-            )
+        st.markdown(
+            f'<div class="limit-error">'
+            f'<h3 style="color:#721c24;">{limit_message}</h3>'
+            f'<p>برای ادامه، دوباره روی «شروع نگارش» کلیک کنید.</p>'
+            f'</div>',
+            unsafe_allow_html=True
+        )
+    elif api_type == 'default' and not limit_info['exceeded']:
+        st.markdown(
+            f'<div class="limit-warning">'
+            f'<strong>⚠️ توجه:</strong> {limit_info["remaining"]} گروه باقی‌مانده (هر گروه {GROUP_SIZE} بخش)<br>'
+            f'<small>پس از اتمام، دوباره کلیک کنید تا گروه بعدی تولید شود.</small>'
+            f'</div>',
+            unsafe_allow_html=True
+        )
     
     st.divider()
     
-    # نوار پیشرفت
     if st.session_state.sections:
         total = len(st.session_state.sections)
-        progress = st.session_state.current_index / total if total > 0 else 0
+        completed = len(st.session_state.completed_indices)
+        progress = completed / total if total > 0 else 0
         
         st.progress(progress)
-        
-        if st.session_state.pause_active and st.session_state.pause_end_time:
-            remaining = st.session_state.pause_end_time - time.time()
-            if remaining > 0:
-                minutes = int(remaining // 60)
-                seconds = int(remaining % 60)
-                st.markdown(
-                    f'<div class="pause-notice">'
-                    f'⏸ توقف خودکار: {minutes:02d}:{seconds:02d} باقی‌مانده'
-                    f'</div>',
-                    unsafe_allow_html=True
-                )
-            else:
-                st.session_state.pause_active = False
-                st.session_state.pause_end_time = None
-                st.rerun()
-        else:
-            st.markdown(
-                f'<div class="progress-text">'
-                f'{int(progress * 100)}٪ | بخش {st.session_state.current_index} از {total}'
-                f'</div>',
-                unsafe_allow_html=True
-            )
+        st.markdown(
+            f'<div class="progress-text">'
+            f'{int(progress * 100)}٪ | بخش {completed} از {total}'
+            f'</div>',
+            unsafe_allow_html=True
+        )
     
     st.divider()
     
-    # نمایش خروجی
-    st.markdown('<div class="section-title">📄 محتوای تولید شده</div>', unsafe_allow_html=True)
+    st.markdown('<div class="section-title"> محتوای تولید شده</div>', unsafe_allow_html=True)
     
     output_html = '<div class="output-box">'
     
@@ -880,226 +792,128 @@ with col2:
                 output_html += f'<div class="section-title">{item["content"]}</div>'
             elif item['type'] == 'content':
                 output_html += f'<div style="margin: 1rem 0;">{item["content"]}</div>'
-            elif item['type'] == 'pause':
-                output_html += f'<div class="pause-notice">{item["content"]}</div>'
-            elif item['type'] == 'limit_stop':
-                output_html += f'<div class="limit-success">{item["content"]}</div>'
     
     output_html += '</div>'
     st.markdown(output_html, unsafe_allow_html=True)
 
 # ==========================================
-# ✅ منطق شروع تولید (با محدودیت ۳ بخش)
+# ✅ منطق تولید گروهی (معماری جدید)
 # ==========================================
 
 if start_clicked:
-    limit_info = check_section_limit()
+    limit_info = check_session_limit()
     api_key, api_type = get_api_key()
     
     if api_type == 'default' and limit_info['exceeded']:
-        st.error(f"⛔ محدودیت {SECTIONS_PER_SESSION} بخش در این نوبت تمام شد. دوباره کلیک کنید تا ۳ بخش بعدی تولید شود.")
+        st.error(f"⛔ محدودیت {MAX_GROUPS_PER_SESSION} گروه در این نوبت تمام شد")
     elif api_key is None:
         st.error("❌ API Key در دسترس نیست")
     else:
-        # ✅ ریست شمارنده بخش‌های این session (نه روزانه)
-        st.session_state.sections_in_current_session = 0
+        # گروه‌بندی بخش‌های باقی‌مانده
+        groups = group_sections(st.session_state.sections, st.session_state.completed_indices)
         
-        st.session_state.is_running = True
-        st.session_state.previous_text = ""
-        st.session_state.output_content = []
-        st.session_state.pause_active = False
-        
-        # ✅ current_index را ریست نمی‌کنیم تا ادامه از بخش قبلی باشد
-        # اگر اولین بار است، از 0 شروع می‌شود
-        if st.session_state.current_index == 0:
-            st.session_state.output_content = []
-        
-        try:
-            if st.session_state.document is None or st.session_state.current_index == 0:
+        if not groups:
+            st.success("🎉 تمام بخش‌ها قبلاً تولید شده‌اند!")
+        else:
+            # فقط یک گروه در این نوبت
+            current_group = groups[0]
+            
+            st.session_state.is_running = True
+            
+            # ایجاد DocumentManager اگر وجود ندارد
+            if st.session_state.document is None:
                 st.session_state.document = DocumentManager(
                     st.session_state.topic, st.session_state.doc_type
                 )
             
-            if api_type == 'personal':
-                st.success("✓ شروع نگارش با API Key شخصی (نامحدود)")
-            else:
-                remaining = SECTIONS_PER_SESSION - st.session_state.sections_in_current_session
-                st.success(f"✓ شروع نگارش ({remaining} بخش باقی‌مانده در این نوبت)")
+            # ساخت پرامپت گروهی
+            prompt = build_group_prompt(
+                current_group,
+                st.session_state.topic,
+                st.session_state.doc_type,
+                st.session_state.previous_text
+            )
             
-            st.rerun()
-        except Exception as e:
-            st.error(f"❌ خطا: {e}")
-            st.session_state.is_running = False
-
-# ==========================================
-# منطق توقف
-# ==========================================
-
-if stop_clicked:
-    st.session_state.is_running = False
-    st.session_state.pause_active = False
-    st.session_state.generator.stop()
-    st.warning("⛔ نگارش متوقف شد")
-    st.rerun()
-
-# ==========================================
-# ✅ حلقه تولید بخش‌ها (با محدودیت ۳ بخش)
-# ==========================================
-
-if st.session_state.is_running and st.session_state.sections:
-    current_idx = st.session_state.current_index
-    total_sections = len(st.session_state.sections)
-    
-    # ✅ بررسی محدودیت ۳ بخش
-    limit_info = check_section_limit()
-    api_key, api_type = get_api_key()
-    
-    if api_type == 'default' and limit_info['exceeded']:
-        # محدودیت رسید - توقف نگارش
-        st.session_state.is_running = False
-        st.session_state.sections_in_current_session = 0  # ریست برای نوبت بعدی
-        
-        st.session_state.output_content.append({
-            'type': 'limit_stop',
-            'content': f"⏸ نگارش موقتاً متوقف شد (محدودیت {SECTIONS_PER_SESSION} بخش در این نوبت).<br>برای تولید ۳ بخش بعدی، دوباره روی «شروع نگارش» کلیک کنید."
-        })
-        
-        st.info(f"⏸ {SECTIONS_PER_SESSION} بخش در این نوبت تولید شد. برای ادامه، دوباره کلیک کنید.")
-        st.rerun()
-    
-    # بررسی Pause
-    if should_pause_at_section(current_idx) and current_idx > 0:
-        if not st.session_state.pause_active:
-            pause_settings = get_pause_settings()
-            st.session_state.pause_active = True
-            st.session_state.pause_end_time = time.time() + (pause_settings['duration_minutes'] * 60)
+            # نمایش پیام شروع
+            st.info(f"⏳ در حال تولید گروه: {', '.join(current_group)}")
             
-            st.session_state.output_content.append({
-                'type': 'pause',
-                'content': f"⏸ توقف خودکار به مدت {pause_settings['duration_minutes']} دقیقه"
-            })
-            
-            st.rerun()
-        else:
-            remaining = st.session_state.pause_end_time - time.time()
-            if remaining > 0:
-                st.info(f"⏸ در حال توقف... {int(remaining)} ثانیه باقی‌مانده")
-                time.sleep(1)
-                st.rerun()
-            else:
-                st.session_state.pause_active = False
-                st.session_state.pause_end_time = None
-                st.session_state.output_content.append({
-                    'type': 'pause',
-                    'content': "▶ ادامه نگارش..."
-                })
-                st.rerun()
-    
-    # تولید بخش
-    if current_idx < total_sections:
-        section = st.session_state.sections[current_idx]
-        
-        st.info(f"⏳ در حال نگارش بخش {current_idx + 1} از {total_sections}: {section}")
-        
-        try:
-            section_number = None
-            if get_structure_mode() == "custom":
-                for item in get_custom_structure_with_numbers():
-                    if item["title"] == section:
-                        section_number = item.get("number")
-                        break
-            
-            display_title = f"{section_number}- {section}" if section_number else section
-            
-            st.session_state.output_content.append({
-                'type': 'title',
-                'content': display_title
-            })
-            
-            api_key, api_type = get_api_key()
-            
-            if is_long_section(section):
-                parts_prompts = generate_long_section_in_parts(
-                    st.session_state.topic, st.session_state.doc_type,
-                    section, st.session_state.previous_text
-                )
-                full_result = ""
-                
-                for part_prompt in parts_prompts:
-                    if not st.session_state.is_running:
-                        break
-                    
-                    part_result = st.session_state.generator.generate(
-                        model=st.session_state.model_name,
-                        prompt=part_prompt,
-                        callback=lambda t: None,
-                        api_key=api_key
-                    )
-                    
-                    if part_result:
-                        full_result += part_result
-                
-                result = full_result
-            else:
-                prompt = build_prompt(
-                    st.session_state.topic, st.session_state.doc_type,
-                    section, st.session_state.previous_text
-                )
-                
-                result = st.session_state.generator.generate(
+            try:
+                # تولید متن گروهی
+                response = st.session_state.generator.generate(
                     model=st.session_state.model_name,
                     prompt=prompt,
                     callback=lambda t: None,
                     api_key=api_key
                 )
-            
-            if result and len(result.strip()) > 0:
-                st.session_state.output_content.append({
-                    'type': 'content',
-                    'content': result
-                })
                 
-                st.session_state.previous_text += result + "\n\n"
-                
-                if st.session_state.document:
-                    st.session_state.document.add_section(section, result)
+                if response and len(response.strip()) > 0:
+                    # تجزیه پاسخ به بخش‌ها
+                    parsed = parse_group_response(response, current_group)
+                    
+                    # پردازش هر بخش
+                    for section_title in current_group:
+                        content = parsed.get(section_title, "")
+                        
+                        if content and len(content.strip()) > 0:
+                            # اضافه کردن به output
+                            st.session_state.output_content.append({
+                                'type': 'title',
+                                'content': section_title
+                            })
+                            st.session_state.output_content.append({
+                                'type': 'content',
+                                'content': content
+                            })
+                            
+                            # ذخیره در DocumentManager
+                            st.session_state.document.add_section(section_title, content)
+                            st.session_state.section_contents[section_title] = content
+                            
+                            # علامت‌گذاری به عنوان تکمیل شده
+                            idx = st.session_state.sections.index(section_title)
+                            st.session_state.completed_indices.add(idx)
+                            
+                            # به‌روزرسانی previous_text
+                            st.session_state.previous_text += content + "\n\n"
+                    
+                    # ذخیره فایل
                     st.session_state.document.save_all()
+                    
+                    # افزایش شمارنده گروه
+                    increment_group_count()
+                    
+                    st.success(f"✅ گروه تکمیل شد: {len(current_group)} بخش")
+                    
+                    # بررسی اتمام کل سند
+                    if len(st.session_state.completed_indices) == len(st.session_state.sections):
+                        st.balloons()
+                        st.success("🎉 نگارش کل سند با موفقیت تکمیل شد!")
+                else:
+                    st.error("❌ پاسخ خالی از API دریافت شد")
                 
-                # ✅ افزایش شمارنده بخش‌های تولید شده
-                increment_section_count()
-                st.session_state.sections_in_current_session += 1
-                
-                st.session_state.current_index += 1
-                st.rerun()
-            else:
-                st.error(f"❌ خطا در تولید بخش: {section}")
-                st.session_state.current_index += 1
-                st.rerun()
-        
-        except Exception as e:
-            st.error(f"❌ خطا در بخش {section}: {str(e)}")
-            st.session_state.current_index += 1
+            except Exception as e:
+                st.error(f"❌ خطا در تولید گروه: {str(e)}")
+            
+            st.session_state.is_running = False
             st.rerun()
-    
-    else:
-        # اتمام کل سند
-        st.session_state.is_running = False
-        st.session_state.sections_in_current_session = 0
-        st.success("🎉 نگارش کل سند با موفقیت تکمیل شد!")
-        st.balloons()
+
+if stop_clicked:
+    st.session_state.is_running = False
+    st.session_state.generator.stop()
+    st.warning("⛔ نگارش متوقف شد")
+    st.rerun()
 
 # ==========================================
 # دکمه دانلود و آمار نهایی
 # ==========================================
 
-generation_complete = (
+all_done = (
     st.session_state.document is not None
     and not st.session_state.is_running
-    and st.session_state.current_index > 0
-    and st.session_state.current_index >= len(st.session_state.sections)
+    and len(st.session_state.completed_indices) == len(st.session_state.sections)
 )
 
-if generation_complete:
+if all_done:
     st.divider()
     st.success("🎉 نگارش کل سند تکمیل شد! فایل Word آماده دانلود است.")
     
@@ -1111,15 +925,14 @@ if generation_complete:
         st.metric(" تعداد بخش‌ها", len(st.session_state.sections))
     
     with col_s2:
-        st.metric("✅ تکمیل شده", st.session_state.current_index)
+        st.metric("✅ تکمیل شده", len(st.session_state.completed_indices))
     
     with col_s3:
         total_words = sum(
-            len(item.get("content", "").split())
-            for item in st.session_state.output_content
-            if item.get("type") == "content"
+            len(content.split())
+            for content in st.session_state.section_contents.values()
         )
-        st.metric(" کلمات تقریبی", f"{total_words:,}")
+        st.metric("📄 کلمات تقریبی", f"{total_words:,}")
     
     st.divider()
     
@@ -1157,19 +970,17 @@ if generation_complete:
 # پیام وضعیت کلی
 # ==========================================
 
-if not st.session_state.is_running and not generation_complete and not st.session_state.pause_active:
-    limit_info = check_section_limit()
-    api_key, api_type = get_api_key()
+if not st.session_state.is_running and not all_done:
+    remaining = len(st.session_state.sections) - len(st.session_state.completed_indices)
     
-    if api_type == 'default' and limit_info['exceeded'] and st.session_state.current_index > 0:
-        # ✅ محدودیت ۳ بخش رسیده - پیام ادامه
-        remaining_sections = len(st.session_state.sections) - st.session_state.current_index
+    if remaining > 0 and st.session_state.sections:
         st.markdown(
-            f'<div class="limit-success">'
-            f'<h3 style="color:#155724;">⏸ {SECTIONS_PER_SESSION} بخش در این نوبت تولید شد</h3>'
-            f'<p>برای تولید {remaining_sections} بخش باقی‌مانده، دوباره روی «شروع نگارش» کلیک کنید.</p>'
+            f'<div style="text-align:center;padding:2rem;'
+            f'background:#e3f2fd;border-radius:10px;margin:1rem 0;">'
+            f'<h3 style="color:#1976d2;">✅ {len(st.session_state.completed_indices)} از {len(st.session_state.sections)} بخش تکمیل شد</h3>'
+            f'<p>{remaining} بخش باقی‌مانده. روی «شروع نگارش» کلیک کنید تا گروه بعدی تولید شود.</p>'
             f'</div>',
-            unsafe_allow_html=True
+            unsafe_allow_html=True,
         )
     else:
         st.markdown(
@@ -1181,17 +992,7 @@ if not st.session_state.is_running and not generation_complete and not st.sessio
             unsafe_allow_html=True,
         )
 
-elif st.session_state.is_running and not st.session_state.pause_active:
-    st.markdown(
-        '<div style="text-align:center;padding:2rem;'
-        'background:#fff3cd;border-radius:10px;margin:1rem 0;">'
-        '<h3 style="color:#f39c12;">⏳ در حال نگارش...</h3>'
-        '<p>لطفاً صبر کنید.</p>'
-        "</div>",
-        unsafe_allow_html=True,
-    )
-
-elif generation_complete:
+elif all_done:
     st.markdown(
         '<div style="text-align:center;padding:2rem;'
         'background:#d4edda;border-radius:10px;margin:1rem 0;">'

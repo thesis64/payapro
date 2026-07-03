@@ -1,8 +1,9 @@
 # ==========================================
-# config.py - تنظیمات اصلی پروژه (Streamlit Version)
+# config.py - تنظیمات اصلی پروژه (نسخه گروهی)
 # ==========================================
 
 from pathlib import Path
+import os
 
 # ==========================================
 # ✅ مدیریت هوشمند API Key
@@ -26,25 +27,19 @@ def _load_api_key():
         pass
     
     # تلاش ۲: خواندن از environment variables
-    import os
     env_key = os.getenv("GROQ_API_KEY", "")
     if env_key and env_key.strip():
         return env_key.strip()
     
-    # تلاش ۳: مقدار خالی (کاربر باید API key شخصی وارد کند)
+    # تلاش ۳: مقدار خالی
     return ""
 
 
-# API key پیش‌فرض (از secrets.toml یا environment)
+# API key پیش‌فرض
 API_KEY = _load_api_key()
 
-# بررسی وضعیت API key
 if not API_KEY:
     print("⚠️ هشدار: API key پیش‌فرض تنظیم نشده است.")
-    print("   کاربران باید API key شخصی خود را وارد کنند.")
-    print("   برای تنظیم API key پیش‌فرض:")
-    print("   1. فایل .streamlit/secrets.toml را ایجاد کنید")
-    print("   2. مقدار GROQ_API_KEY را اضافه کنید")
 
 # ==========================================
 # ✅ تنظیمات API Provider
@@ -54,7 +49,7 @@ API_PROVIDER = "groq"
 API_BASE_URL = "https://api.groq.com/openai/v1/chat/completions"
 
 # ==========================================
-# ✅ مدل‌های موجود
+# ✅ مدل‌های موجود (به ترتیب اولویت)
 # ==========================================
 
 MODELS = {
@@ -71,39 +66,72 @@ MODELS = {
 DEFAULT_MODEL = "qwen/qwen3-32b"
 
 # ==========================================
-# ✅ تنظیمات تولید متن
+# ✅ تنظیمات تولید متن (بهینه‌شده برای گروهی)
 # ==========================================
 
 TEMPERATURE = 0.4
-MAX_TOKENS = 3000
 TOP_P = 0.9
 
+# ⚠️ مهم: افزایش MAX_TOKENS برای تولید گروهی
+# چون هر درخواست شامل ۳ بخش است، به توکن بیشتری نیاز داریم
+MAX_TOKENS = 8000  # افزایش از 3000 به 8000
+
 # ✅ مهم برای جلوگیری از خطای 413 (محدودیت توکن)
-MAX_CONTEXT_TOKENS = 1200
+MAX_CONTEXT_TOKENS = 2000  # افزایش برای حفظ انسجام بین گروه‌ها
 
 # تنظیمات Retry
 MAX_RETRIES = 3
 RETRY_DELAY_BASE = 5  # ثانیه
 
 # ==========================================
+# ✅ تنظیمات معماری گروهی (جدید)
+# ==========================================
+
+# تعداد بخش‌ها در هر گروه
+GROUP_SIZE = 3
+
+# حداکثر تعداد گروه‌ها در هر نوبت (برای API پیش‌فرض)
+MAX_GROUPS_PER_SESSION = 2
+
+# جداکننده بین بخش‌ها در پاسخ مدل
+SECTION_SEPARATOR = "### SECTION_BREAK ###"
+
+# حداکثر طول previous_text برای حفظ انسجام
+MAX_PREVIOUS_TEXT_LENGTH = 2000
+
+# حداکثر طول منابع برای ارسال در پرامپت
+MAX_REFERENCES_LENGTH = 2000
+
+# ==========================================
 # ✅ تنظیمات محدودیت روزانه (API پیش‌فرض)
 # ==========================================
 
-DAILY_LIMIT_DEFAULT = 3  # محدودیت روزانه برای API پیش‌فرض
+DAILY_LIMIT_DEFAULT = 3  # محدودیت روزانه برای API پیش‌فرض (گروه)
 DAILY_LIMIT_PERSONAL = -1  # بدون محدودیت برای API شخصی (-1 = نامحدود)
 
 # ==========================================
-# ✅ تنظیمات ذخیره‌سازی
+# ✅ تنظیمات ذخیره‌سازی (سازگار با Hugging Face)
 # ==========================================
 
-OUTPUT_FOLDER = Path("Output")
-OUTPUT_FOLDER.mkdir(exist_ok=True)
+# تشخیص محیط اجرا
+IS_HUGGINGFACE = os.path.exists('/tmp') and not os.path.exists('C:\\')
 
-LOG_FOLDER = Path("Logs")
-LOG_FOLDER.mkdir(exist_ok=True)
+# مسیر پوشه خروجی
+if IS_HUGGINGFACE:
+    # در Hugging Face Spaces از /tmp استفاده می‌کنیم
+    OUTPUT_FOLDER = Path('/tmp') / "payapro_output"
+    LOG_FOLDER = Path('/tmp') / "payapro_logs"
+    STORAGE_FOLDER = Path('/tmp') / "payapro_storage"
+else:
+    # در محیط محلی از مسیرهای عادی استفاده می‌کنیم
+    OUTPUT_FOLDER = Path("Output")
+    LOG_FOLDER = Path("Logs")
+    STORAGE_FOLDER = Path("storage")
 
-STORAGE_FOLDER = Path("storage")
-STORAGE_FOLDER.mkdir(exist_ok=True)
+# ایجاد پوشه‌ها
+OUTPUT_FOLDER.mkdir(exist_ok=True, parents=True)
+LOG_FOLDER.mkdir(exist_ok=True, parents=True)
+STORAGE_FOLDER.mkdir(exist_ok=True, parents=True)
 
 AUTOSAVE = True
 AUTOSAVE_INTERVAL = 30  # ثانیه
@@ -120,26 +148,16 @@ PAUSE_DURATION_MINUTES_DEFAULT = 5
 # ✅ تنظیمات فایل و مسیرها
 # ==========================================
 
-# مسیر فایل secrets.toml
 SECRETS_FILE = Path(".streamlit/secrets.toml")
-
-# مسیر فایل config.toml
 STREAMLIT_CONFIG_FILE = Path(".streamlit/config.toml")
-
-# مسیر فایل requirements.txt
 REQUIREMENTS_FILE = Path("requirements.txt")
 
 # ==========================================
 # ✅ تنظیمات امنیتی
 # ==========================================
 
-# حداکثر طول API key مجاز
 MAX_API_KEY_LENGTH = 200
-
-# حداقل طول API key مجاز
 MIN_API_KEY_LENGTH = 20
-
-# الگوی معتبر برای API key Groq
 GROQ_API_KEY_PATTERN = r"^gsk_[A-Za-z0-9]{40,}$"
 
 # ==========================================
@@ -147,46 +165,27 @@ GROQ_API_KEY_PATTERN = r"^gsk_[A-Za-z0-9]{40,}$"
 # ==========================================
 
 def is_api_key_valid(api_key: str) -> bool:
-    """
-    بررسی اعتبار API key
-    
-    Args:
-        api_key: API key برای بررسی
-    
-    Returns:
-        bool: True اگر معتبر باشد
-    """
+    """بررسی اعتبار API key"""
     if not api_key or not api_key.strip():
         return False
     
     api_key = api_key.strip()
     
-    # بررسی طول
     if len(api_key) < MIN_API_KEY_LENGTH:
         return False
     
     if len(api_key) > MAX_API_KEY_LENGTH:
         return False
     
-    # بررسی الگوی Groq
     import re
     if api_key.startswith("gsk_"):
         return bool(re.match(GROQ_API_KEY_PATTERN, api_key))
     
-    # برای سایر provider ها، فقط طول را بررسی کن
     return True
 
 
 def get_model_display_name(model_id: str) -> str:
-    """
-    دریافت نام نمایشی مدل بر اساس ID
-    
-    Args:
-        model_id: شناسه مدل
-    
-    Returns:
-        str: نام نمایشی مدل
-    """
+    """دریافت نام نمایشی مدل بر اساس ID"""
     for name, mid in MODELS.items():
         if mid == model_id:
             return name
@@ -194,13 +193,18 @@ def get_model_display_name(model_id: str) -> str:
 
 
 def has_default_api_key() -> bool:
-    """
-    بررسی اینکه آیا API key پیش‌فرض تنظیم شده است
-    
-    Returns:
-        bool: True اگر API key پیش‌فرض موجود باشد
-    """
+    """بررسی اینکه آیا API key پیش‌فرض تنظیم شده است"""
     return bool(API_KEY and API_KEY.strip())
+
+
+def get_output_folder() -> Path:
+    """دریافت مسیر پوشه خروجی (سازگار با محیط‌های مختلف)"""
+    return OUTPUT_FOLDER
+
+
+def is_huggingface_environment() -> bool:
+    """بررسی اینکه آیا در Hugging Face Spaces اجرا می‌شویم"""
+    return IS_HUGGINGFACE
 
 
 # ==========================================
@@ -208,8 +212,8 @@ def has_default_api_key() -> bool:
 # ==========================================
 
 APP_NAME = "پایاپرو"
-APP_VERSION = "1.0.0"
-APP_DESCRIPTION = "سامانه هوشمند تولید خودکار متون آکادمیک"
+APP_VERSION = "2.0.0"  # افزایش نسخه به دلیل تغییر معماری
+APP_DESCRIPTION = "سامانه هوشمند تولید خودکار متون آکادمیک (نسخه گروهی)"
 APP_AUTHOR = "Persian AI Writer Team"
 
 # ==========================================
@@ -232,11 +236,13 @@ if __name__ == "__main__":
     print(f"✅ API Provider: {API_PROVIDER}")
     print(f"✅ Default Model: {DEFAULT_MODEL}")
     print(f"✅ API Key Status: {'✅ تنظیم شده' if has_default_api_key() else '❌ تنظیم نشده'}")
-    print(f"✅ Daily Limit (Default): {DAILY_LIMIT_DEFAULT} درخواست")
-    print(f"✅ Daily Limit (Personal): نامحدود")
+    print(f"✅ Environment: {'Hugging Face' if IS_HUGGINGFACE else 'Local'}")
+    print(f"✅ Output Folder: {OUTPUT_FOLDER}")
+    print(f"✅ Group Size: {GROUP_SIZE} بخش")
+    print(f"✅ Max Groups per Session: {MAX_GROUPS_PER_SESSION}")
+    print(f"✅ Max Tokens: {MAX_TOKENS}")
     print(f"✅ Max Context Tokens: {MAX_CONTEXT_TOKENS}")
     print(f"✅ Temperature: {TEMPERATURE}")
-    print(f"✅ Max Tokens: {MAX_TOKENS}")
     print("=" * 60)
     print("\n📚 مدل‌های موجود:")
     for name, model_id in MODELS.items():
