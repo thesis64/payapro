@@ -1,5 +1,6 @@
 ---
-title: پایاپرو
+
+title: PayaPro
 emoji: 🎓
 colorFrom: blue
 colorTo: indigo
@@ -7,67 +8,57 @@ sdk: streamlit
 sdk_version: 1.40.0
 app_file: app.py
 pinned: false
----
+-------------
 
-# 🎓 پایاپرو | Persian AI Writer PRO
+# 🎓 PayaPro | Persian AI Writer PRO
 
-سامانه هوشمند تولید پایان‌نامه، مقاله و ابزارهای پژوهشی مبتنی بر هوش مصنوعی
-
----
-
-## 📖 درباره پایاپرو
-
-**پایاپرو** یک پلتفرم هوشمند برای کمک به دانشجویان و پژوهشگران است که فرآیند نگارش علمی، تولید محتوا و ساخت ساختار پایان‌نامه را ساده‌تر و دقیق‌تر می‌کند.
-
-### 🎯 ویژگی‌های اصلی
-
-- 🤖 تولید خودکار پایان‌نامه، مقاله، پروپوزال
-- 🏗️ ساختار سفارشی با شماره‌گذاری
-- 📚 مدیریت منابع فارسی و انگلیسی
-- ⏸️ توقف خودکار برای جلوگیری از محدودیت API
-- 🔑 پشتیبانی از API Key شخصی
-- 💾 دانلود فایل Word
+An AI-powered platform for thesis writing, academic articles, research proposals, and research assistance.
 
 ---
 
-## 🚀 شروع استفاده
+## 📖 About PayaPro
 
-1. **انتخاب API**: API پیش‌فرض (رایگان) یا API Key شخصی
-2. **وارد کردن موضوع**: موضوع پژوهش خود را وارد کنید
-3. **انتخاب نوع سند**: پایان‌نامه، مقاله، پروپوزال
-4. **شروع نگارش**: روی دکمه "شروع نگارش" کلیک کنید
-5. **دانلود فایل**: فایل Word را دانلود کنید
+**PayaPro** is an AI-powered research and academic writing platform designed to help students and researchers simplify and improve the process of academic writing, content generation, and thesis structure development.
 
----
+### 🎯 Key Features
 
-## 📚 دریافت API Key رایگان
-
-1. به سایت [console.groq.com](https://console.groq.com) بروید
-2. با ایمیل ثبت‌نام کنید
-3. روی API Keys کلیک کنید
-4. کلید را کپی کنید و در سایت وارد کنید
+* 🤖 Automated generation of theses, academic articles, and research proposals
+* 🏗️ Custom document structures with automatic numbering
+* 📚 Persian and English reference management
+* ⏸️ Automatic pauses to help prevent API rate-limit issues
+* 🔑 Support for personal API keys
+* 💾 Word document generation and download
 
 ---
 
-## 🛠️ تکنولوژی‌ها
+## 🚀 How to Use
 
-- **Python 3.10+**
-- **Streamlit 1.40+**
-- **Groq API**
-- **python-docx**
-
----
-
-## 📞 تماس با ما
-
-- 📞 موبایل: 09149633348
-- 💬 واتساپ/تلگرام: 09385691067
-- 📨 ایتا: 09149633348
-- 🌐 سایت: [thesis64.github.io/thesisresearch](https://thesis64.github.io/thesisresearch/)
-- 🐙 GitHub: [github.com/thesis64/payapro](https://github.com/thesis64/payapro)
+1. **Choose an API**: Use the default API or provide your personal API key
+2. **Enter your research topic**: Enter the topic you want to work on
+3. **Select the document type**: Thesis, academic article, or research proposal
+4. **Start writing**: Click the "Start Writing" button
+5. **Download the document**: Download the generated Word document
 
 ---
 
-⭐ اگر این پروژه برایتان مفید بود، لطفاً یک ستاره بدهید! ⭐
+## 📚 Getting a Free API Key
+
+1. Visit [console.groq.com](https://console.groq.com)
+2. Sign up with your email address
+3. Open the **API Keys** section
+4. Create and copy your API key
+5. Enter the key into PayaPro
+
+---
+
+## 🛠️ Technologies
+
+* **Python 3.10+**
+* **Streamlit 1.40+**
+* **Groq API**
+* **Large Language Models (LLMs)**
+* **python-docx**
+
+---
 
 © 2026 PayaPro Research Platform
