@@ -9,7 +9,7 @@ app_file: app.py
 pinned: false
 -------------
 
-# 🎓 PayaPro | Persian AI Writer PRO
+# 🎓 PayaPro |  AI Writer PRO
 
 An AI-powered platform for thesis writing, academic articles, research proposals, and research assistance.
 
